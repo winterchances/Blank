@@ -1,7 +1,11 @@
 package com.blank.gallery.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,22 +13,30 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +46,8 @@ import com.blank.gallery.data.MediaAsset
 import com.blank.gallery.ui.theme.MainText
 import com.blank.gallery.ui.theme.MutedText
 import com.blank.gallery.ui.theme.ThemeMint
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SmartAnalysisScreen(
@@ -92,22 +106,29 @@ internal fun SmartAnalysisScreen(
         }
         if (!hasScanned) Text("请先回到首页完成照片扫描", color = MutedText, fontSize = 12.sp)
         errorText?.let { Text(it, color = MutedText, fontSize = 12.sp) }
+
         when {
-            isRunning && groups.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            isRunning && groups.isEmpty() -> Box(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Text("正在分析本机照片，请稍候", color = MutedText, fontSize = 13.sp)
             }
-            hasAnalyzed && groups.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            hasAnalyzed && groups.isEmpty() -> Box(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Text("没有发现符合条件的内容", color = MutedText, fontSize = 13.sp)
             }
             groups.isNotEmpty() -> LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 itemsIndexed(
                     items = groups,
                     key = { index, group -> "analysis-group-${index}-${group.firstOrNull()?.id ?: 0L}" }
                 ) { index, group ->
-                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -123,57 +144,171 @@ internal fun SmartAnalysisScreen(
                                 Text("内容完全相同", color = MutedText, fontSize = 10.sp)
                             }
                         }
-                        group.forEach { asset ->
-                            Row(
+
+                        if (group.size == 1) {
+                            SmartAnalysisAssetTile(
+                                asset = group.first(),
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AsyncImage(
-                                    model = asset.contentUri,
-                                    contentDescription = asset.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.width(76.dp).aspectRatio(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.Black.copy(alpha = 0.035f))
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                imageAspectRatio = 1.35f,
+                                onKeep = onKeep,
+                                onPendingDelete = onPendingDelete
+                            )
+                        } else {
+                            group.chunked(2).forEach { rowAssets ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        asset.displayName,
-                                        color = MainText,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(if (asset.mediaType == 2) "视频" else "照片", color = MutedText, fontSize = 10.sp)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        Text(
-                                            "保留",
-                                            modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                                .clickable { onKeep(asset) }
-                                                .padding(vertical = 4.dp, horizontal = 2.dp),
-                                            color = ThemeMint,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
+                                    rowAssets.forEach { asset ->
+                                        SmartAnalysisAssetTile(
+                                            asset = asset,
+                                            modifier = Modifier.weight(1f),
+                                            imageAspectRatio = 1f,
+                                            onKeep = onKeep,
+                                            onPendingDelete = onPendingDelete
                                         )
-                                        Text(
-                                            "加入待删除",
-                                            modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                                .clickable { onPendingDelete(asset) }
-                                                .padding(vertical = 4.dp, horizontal = 2.dp),
-                                            color = MutedText,
-                                            fontSize = 12.sp
-                                        )
+                                    }
+                                    if (rowAssets.size == 1) {
+                                        Box(Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
+                        Text(
+                            "每张照片独立操作：上滑删除 · 下滑保留",
+                            color = MutedText,
+                            fontSize = 10.sp
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SmartAnalysisAssetTile(
+    asset: MediaAsset,
+    modifier: Modifier,
+    imageAspectRatio: Float,
+    onKeep: (MediaAsset) -> Unit,
+    onPendingDelete: (MediaAsset) -> Unit
+) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val animatedOffset = remember(asset.id) { Animatable(0f) }
+    var dragOffset by remember(asset.id) { mutableFloatStateOf(0f) }
+    var lastDragDirection by remember(asset.id) { mutableFloatStateOf(0f) }
+    var thresholdHapticTriggered by remember(asset.id) { mutableStateOf(false) }
+    var isAnimating by remember(asset.id) { mutableStateOf(false) }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(imageAspectRatio)
+                .graphicsLayer {
+                    translationY = animatedOffset.value + dragOffset
+                }
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.045f))
+                .pointerInput(asset.id) {
+                    val velocityTracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            if (!isAnimating) {
+                                velocityTracker.resetTracking()
+                                lastDragDirection = 0f
+                                thresholdHapticTriggered = false
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            if (!isAnimating) {
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                dragOffset += dragAmount
+                                if (dragAmount != 0f) {
+                                    lastDragDirection = if (dragAmount < 0f) -1f else 1f
+                                }
+                                if (!thresholdHapticTriggered && abs(dragOffset) >= size.height * 0.22f) {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                    thresholdHapticTriggered = true
+                                }
+                                change.consume()
+                            }
+                        },
+                        onDragEnd = {
+                            if (!isAnimating) {
+                                val velocityY = velocityTracker.calculateVelocity().y
+                                val distanceY = dragOffset
+                                val distanceThreshold = size.height * 0.22f
+                                val direction = when {
+                                    abs(distanceY) >= distanceThreshold -> if (distanceY < 0f) -1f else 1f
+                                    abs(velocityY) >= 1000f -> lastDragDirection
+                                    else -> 0f
+                                }
+                                scope.launch {
+                                    animatedOffset.snapTo(distanceY)
+                                    isAnimating = true
+                                    if (direction != 0f) {
+                                        if (!thresholdHapticTriggered) {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                        }
+                                        animatedOffset.animateTo(
+                                            targetValue = direction * size.height * 0.38f,
+                                            animationSpec = tween(
+                                                durationMillis = 120,
+                                                easing = FastOutLinearInEasing
+                                            )
+                                        )
+                                        if (direction < 0f) onPendingDelete(asset) else onKeep(asset)
+                                    }
+                                    animatedOffset.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                                        initialVelocity = velocityY.coerceIn(-5000f, 5000f)
+                                    )
+                                    dragOffset = 0f
+                                    isAnimating = false
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            if (!isAnimating) {
+                                scope.launch {
+                                    animatedOffset.snapTo(dragOffset)
+                                    isAnimating = true
+                                    animatedOffset.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+                                    )
+                                    dragOffset = 0f
+                                    isAnimating = false
+                                }
+                            }
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = asset.contentUri,
+                contentDescription = asset.displayName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Text(
+            asset.displayName,
+            color = MainText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            if (asset.mediaType == 2) "视频" else "照片",
+            color = MutedText,
+            fontSize = 10.sp
+        )
     }
 }
