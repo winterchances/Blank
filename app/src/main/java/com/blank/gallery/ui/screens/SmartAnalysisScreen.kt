@@ -208,7 +208,7 @@ private fun SmartAnalysisAssetTile(
                 .fillMaxWidth()
                 .aspectRatio(imageAspectRatio)
                 .graphicsLayer {
-                    translationY = animatedOffset.value + dragOffset
+                    translationY = if (isAnimating) animatedOffset.value else dragOffset
                 }
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = 0.045f))
@@ -246,6 +246,7 @@ private fun SmartAnalysisAssetTile(
                                     abs(velocityY) >= 1000f -> lastDragDirection
                                     else -> 0f
                                 }
+                                val tileHeight = size.height.toFloat()
                                 scope.launch {
                                     animatedOffset.snapTo(distanceY)
                                     isAnimating = true
@@ -254,7 +255,7 @@ private fun SmartAnalysisAssetTile(
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                         }
                                         animatedOffset.animateTo(
-                                            targetValue = direction * size.height * 0.38f,
+                                            targetValue = direction * tileHeight * 0.38f,
                                             animationSpec = tween(
                                                 durationMillis = 120,
                                                 easing = FastOutLinearInEasing
